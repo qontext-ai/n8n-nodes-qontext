@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Get Many with Return All now fails explicitly on repeated continuation cursors,
+  cursor cycles, or a missing/invalid cursor when more pages are reported. Empty
+  pages with a fresh cursor still continue, and valid responses are unchanged.
+
 ## [1.2.1] - 2026-12-01
 
 The node and credential icons look cleaner in n8n's dark theme. The node's behaviour is unchanged.

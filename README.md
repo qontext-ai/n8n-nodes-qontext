@@ -318,6 +318,11 @@ code — the precise `detail` is in the node's error output, under `context.data
 Do not treat a short page as the end of the list: items your key may not read are
 dropped after the page is read, so `hasMore` is the only reliable signal.
 
+With **Return All** on, a repeated continuation cursor (including a cycle), or
+`hasMore: true` without a non-empty string `nextCursor`, stops the operation with an
+error. This avoids repeatedly requesting the same pages or reporting an incomplete
+list as complete. Empty pages with a fresh continuation cursor are followed normally.
+
 ## Upgrading from 0.1.x
 
 1.0.0 replaces the entire operation set, because the endpoints the previous operations
@@ -375,6 +380,14 @@ file and write one back.
 - **Audit a subtree**: list every file under a path prefix with Return All and report on what is there.
 
 For general n8n basics, see the [Try it out](https://docs.n8n.io/try-it-out/) documentation.
+
+## Development
+
+Run `npm ci`, `npm run lint`, and `npm test`. The test command builds the node and
+uses Node.js's native test runner with the actual `n8n-core` routing runtime. HTTP
+responses are synthetic; no Qontext credentials or live API access are needed.
+The development-only runtime is pinned to match the locked `n8n-workflow` version.
+Tests run with temporary n8n instance settings and are excluded from the npm package.
 
 ## Resources
 
