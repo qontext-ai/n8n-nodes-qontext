@@ -27,7 +27,8 @@
     "prepublishOnly": "npm run build && npm run lint"
   },
   "files": [
-    "dist"
+    "dist",
+    "!dist/**/*.tsbuildinfo"
   ],
   "auto-changelog": {
     "//": "The release hook runs `auto-changelog -p`, which overwrites its output file. CHANGELOG.md is written by hand, so the generated copy is sent to an ignored file instead.",
