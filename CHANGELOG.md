@@ -8,9 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- Get Many with Return All now fails explicitly on repeated continuation cursors,
-  cursor cycles, or a missing/invalid cursor when more pages are reported. Empty
-  pages with a fresh cursor still continue, and valid responses are unchanged.
+- **File > Get Many** and **Folder > Get Many** with **Return All** now fail explicitly on
+  repeated continuation cursors, cursor cycles, malformed list envelopes, or a missing
+  `nextCursor` when `hasMore` is `true`, instead of looping or returning a partial list as
+  complete. Empty pages with a fresh cursor still continue.
 
 ## [1.2.1] - 2026-12-01
 

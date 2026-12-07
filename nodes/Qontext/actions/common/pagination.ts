@@ -120,25 +120,44 @@ async function paginateList(
 ): Promise<INodeExecutionData[]> {
 	const seenCursors = new Set<string>();
 	const initialCursor = requestData.options.qs?.cursor;
-	if (typeof initialCursor === 'string' && initialCursor) seenCursors.add(initialCursor);
+	if (typeof initialCursor === 'string' && initialCursor.trim()) seenCursors.add(initialCursor);
 
 	let nextCursor: string | undefined;
+	let captured = false;
 	const captureCursor: PostReceiveAction = async function (items, response) {
-		const body = response.body as { hasMore?: unknown; nextCursor?: unknown } | null;
-		if (body?.hasMore !== true) {
+		captured = true;
+		const body = response.body as {
+			hasMore?: unknown;
+			nextCursor?: unknown;
+			data?: unknown;
+		} | null;
+		if (
+			typeof body !== 'object' ||
+			body === null ||
+			typeof body.hasMore !== 'boolean' ||
+			!Array.isArray(body.data)
+		) {
+			throw new NodeOperationError(this.getNode(), 'Invalid list response from Qontext', {
+				description:
+					'Expected a list envelope with a boolean hasMore flag and a data array. Check the credential Base URL, or run the operation again.',
+			});
+		}
+		if (!body.hasMore) {
 			nextCursor = undefined;
 			return items;
 		}
 
 		const cursor = body.nextCursor;
-		if (typeof cursor !== 'string' || !cursor) {
+		if (typeof cursor !== 'string' || !cursor.trim()) {
 			throw new NodeOperationError(this.getNode(), 'Missing or invalid pagination cursor', {
-				description: 'Qontext reported more pages without a valid nextCursor. The list may be incomplete. Run the operation again from the first page.',
+				description:
+					'Qontext reported more pages without a valid nextCursor. The list may be incomplete. Run the operation again from the first page.',
 			});
 		}
 		if (seenCursors.has(cursor)) {
 			throw new NodeOperationError(this.getNode(), 'Repeated pagination cursor', {
-				description: 'Qontext returned a nextCursor already seen in this list. Pagination stopped to avoid requesting the same pages again. Run the operation again from the first page.',
+				description:
+					'Qontext returned a nextCursor already seen in this list. Pagination stopped to avoid requesting the same pages again. Run the operation again from the first page.',
 			});
 		}
 		seenCursors.add(cursor);
@@ -150,17 +169,38 @@ async function paginateList(
 	// Capture the raw envelope before Simplify can remove it, and leave all output
 	// processing to n8n. Restore the actions even when a request or validation fails.
 	const postReceive = requestData.postReceive;
+	const baseOptions = { ...requestData.options };
+	const baseHeaders = requestData.options.headers
+		? { ...requestData.options.headers }
+		: undefined;
+	const baseQs = { ...requestData.options.qs };
 	requestData.postReceive = [
 		{ data: { parameterValue: undefined }, actions: [captureCursor] },
 		...postReceive,
 	];
 	const results: INodeExecutionData[] = [];
-	let options = requestData.options;
+	let options = {
+		...baseOptions,
+		...(baseHeaders ? { headers: { ...baseHeaders } } : {}),
+		qs: { ...baseQs },
+	};
 	try {
 		do {
+			captured = false;
+			nextCursor = undefined;
 			results.push(...await this.makeRoutingRequest({ ...requestData, options }));
+			if (!captured) {
+				throw new NodeOperationError(
+					this.getNode(),
+					'Pagination response could not be inspected',
+				);
+			}
 			// Preserve the complete original query on every page; only cursor changes.
-			options = { ...requestData.options, qs: { ...requestData.options.qs, cursor: nextCursor } };
+			options = {
+				...baseOptions,
+				...(baseHeaders ? { headers: { ...baseHeaders } } : {}),
+				qs: { ...baseQs, cursor: nextCursor },
+			};
 		} while (nextCursor !== undefined);
 		return results;
 	} finally {
