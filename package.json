@@ -22,11 +22,13 @@
     "dev": "n8n-node dev",
     "lint": "eslint credentials nodes package.json",
     "lint:fix": "eslint credentials nodes package.json --fix",
+    "test": "npm run build && node --test tests/*.test.cjs",
     "release": "n8n-node release",
     "prepublishOnly": "npm run build && npm run lint"
   },
   "files": [
-    "dist"
+    "dist",
+    "!dist/**/*.tsbuildinfo"
   ],
   "auto-changelog": {
     "//": "The release hook runs `auto-changelog -p`, which overwrites its output file. CHANGELOG.md is written by hand, so the generated copy is sent to an ignored file instead.",
@@ -51,6 +53,7 @@
     "eslint-plugin-import-x": "^4.15.2",
     "eslint-plugin-n8n-nodes-base": "^1.16.6",
     "fast-glob": "^3.3.3",
+    "n8n-core": "2.6.0",
     "prettier": "3.6.2",
     "release-it": "^19.0.4",
     "rimraf": "^6.0.1",

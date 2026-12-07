@@ -318,6 +318,11 @@ code — the precise `detail` is in the node's error output, under `context.data
 Do not treat a short page as the end of the list: items your key may not read are
 dropped after the page is read, so `hasMore` is the only reliable signal.
 
+With **Return All** on, a malformed list response, a repeated continuation cursor
+(including a cycle), or `hasMore: true` without a non-empty `nextCursor` stops the
+operation with an error instead of repeating pages or returning a partial list as
+complete. Empty pages with a fresh continuation cursor are followed normally.
+
 ## Upgrading from 0.1.x
 
 1.0.0 replaces the entire operation set, because the endpoints the previous operations

@@ -1,4 +1,12 @@
-import type { INodeProperties, INodePropertyRouting } from 'n8n-workflow';
+import {
+	NodeOperationError,
+	type DeclarativeRestApiSettings,
+	type IExecutePaginationFunctions,
+	type INodeExecutionData,
+	type INodeProperties,
+	type INodePropertyRouting,
+	type PostReceiveAction,
+} from 'n8n-workflow';
 
 // Files and folders are listed by the same cursor-paginated contract, so the
 // Return All / Limit / Cursor / Simplify controls are built once and reused.
@@ -103,35 +111,103 @@ export function listProperties(
 	];
 }
 
-// Follows `nextCursor` until `hasMore` is false. Only runs when the Return All
-// property has switched pagination on.
-//
-// n8n merges this request over the base one shallowly — `options: { ...base, ...here }` —
-// so whatever `qs` holds here REPLACES the entire query string rather than extending it.
-// Every filter therefore has to be carried across by hand; leaving them out does not
-// error, it silently widens each page to the unfiltered collection. `$request` is the
-// base request and keeps its original `qs` for every iteration, so it is the source to
-// copy from. Undefined entries are dropped before the request is sent.
+// n8n's generic declarative pagination does not detect cursor loops. A supported
+// pagination callback keeps history local to this input item, without imposing a
+// page cap or treating permission-filtered empty pages as completion.
+async function paginateList(
+	this: IExecutePaginationFunctions,
+	requestData: DeclarativeRestApiSettings.ResultOptions,
+): Promise<INodeExecutionData[]> {
+	const seenCursors = new Set<string>();
+	const initialCursor = requestData.options.qs?.cursor;
+	if (typeof initialCursor === 'string' && initialCursor.trim()) seenCursors.add(initialCursor);
+
+	let nextCursor: string | undefined;
+	let captured = false;
+	const captureCursor: PostReceiveAction = async function (items, response) {
+		captured = true;
+		const body = response.body as {
+			hasMore?: unknown;
+			nextCursor?: unknown;
+			data?: unknown;
+		} | null;
+		if (
+			typeof body !== 'object' ||
+			body === null ||
+			typeof body.hasMore !== 'boolean' ||
+			!Array.isArray(body.data)
+		) {
+			throw new NodeOperationError(this.getNode(), 'Invalid list response from Qontext', {
+				description:
+					'Expected a list envelope with a boolean hasMore flag and a data array. Check the credential Base URL, or run the operation again.',
+			});
+		}
+		if (!body.hasMore) {
+			nextCursor = undefined;
+			return items;
+		}
+
+		const cursor = body.nextCursor;
+		if (typeof cursor !== 'string' || !cursor.trim()) {
+			throw new NodeOperationError(this.getNode(), 'Missing or invalid pagination cursor', {
+				description:
+					'Qontext reported more pages without a valid nextCursor. The list may be incomplete. Run the operation again from the first page.',
+			});
+		}
+		if (seenCursors.has(cursor)) {
+			throw new NodeOperationError(this.getNode(), 'Repeated pagination cursor', {
+				description:
+					'Qontext returned a nextCursor already seen in this list. Pagination stopped to avoid requesting the same pages again. Run the operation again from the first page.',
+			});
+		}
+		seenCursors.add(cursor);
+		nextCursor = cursor;
+		return items;
+	};
+
+	// makeRoutingRequest applies the original requestData's postReceive actions.
+	// Capture the raw envelope before Simplify can remove it, and leave all output
+	// processing to n8n. Restore the actions even when a request or validation fails.
+	const postReceive = requestData.postReceive;
+	const baseOptions = { ...requestData.options };
+	const baseHeaders = requestData.options.headers
+		? { ...requestData.options.headers }
+		: undefined;
+	const baseQs = { ...requestData.options.qs };
+	requestData.postReceive = [
+		{ data: { parameterValue: undefined }, actions: [captureCursor] },
+		...postReceive,
+	];
+	const results: INodeExecutionData[] = [];
+	let options = {
+		...baseOptions,
+		...(baseHeaders ? { headers: { ...baseHeaders } } : {}),
+		qs: { ...baseQs },
+	};
+	try {
+		do {
+			captured = false;
+			nextCursor = undefined;
+			results.push(...await this.makeRoutingRequest({ ...requestData, options }));
+			if (!captured) {
+				throw new NodeOperationError(
+					this.getNode(),
+					'Pagination response could not be inspected',
+				);
+			}
+			// Preserve the complete original query on every page; only cursor changes.
+			options = {
+				...baseOptions,
+				...(baseHeaders ? { headers: { ...baseHeaders } } : {}),
+				qs: { ...baseQs, cursor: nextCursor },
+			};
+		} while (nextCursor !== undefined);
+		return results;
+	} finally {
+		requestData.postReceive = postReceive;
+	}
+}
+
 export const listRouting: Pick<INodePropertyRouting, 'operations'> = {
-	operations: {
-		pagination: {
-			type: 'generic',
-			properties: {
-				// Both halves matter. n8n's generic pagination is an uncapped do/while, so a
-				// page reporting more results without handing back a cursor would re-request
-				// page one for ever; requiring the cursor makes that terminate instead.
-				continue:
-					'={{ $response.body?.hasMore === true && !!$response.body?.nextCursor }}',
-				request: {
-					qs: {
-						limit: '={{ $request.qs.limit }}',
-						path: '={{ $request.qs.path }}',
-						path_prefix: '={{ $request.qs.path_prefix }}',
-						parent_id: '={{ $request.qs.parent_id }}',
-						cursor: '={{ $response.body ? $response.body.nextCursor : undefined }}',
-					},
-				},
-			},
-		},
-	},
+	operations: { pagination: paginateList },
 };
